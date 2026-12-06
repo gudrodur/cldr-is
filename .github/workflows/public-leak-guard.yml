@@ -1,0 +1,53 @@
+# Fails a pull request or a push to main that adds a private reference: a private
+# repository name or slug, a home path, a seat or window number, or an organisation
+# name that is not this repository's own subject. The tree is scanned whole; the
+# history only for the new commits (the PR's range, the push's range, or everything
+# after the bundle's base when the range cannot be read).
+#
+# GENERATED with .github/leak-guard/ by the maintainer's export script; edit none
+# of the three by hand. Hosted runner (fork code never reaches a self-hosted box),
+# `pull_request`, never `pull_request_target`, read-only token, no secrets: the
+# private names travel only as salted hashes in .github/leak-guard/patterns.json.
+name: public-leak-guard
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request supersedes its run; each push to main keeps its own.
+concurrency:
+  group: public-leak-guard-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  public-leak-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The base sha and the PR range must be walkable.
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+      - name: Scan the tree and the new commits
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          range=""
+          if [ "$EVENT" = pull_request ]; then
+            range="$PR_BASE..$PR_HEAD"
+          elif [ -n "${BEFORE:-}" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            range="$BEFORE..$GITHUB_SHA"
+          fi
+          # No readable range (a new branch, a force push): everything after the bundle's base.
+          node .github/leak-guard/leak-guard.mjs ${range:+--range "$range"}
